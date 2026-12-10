@@ -60,7 +60,7 @@ public final class FrameworkDetector {
         public boolean isOfficial() { return flavor == FLAVOR_OFFICIAL; }
 
         /** 该分支的作用域写操作是否可由 App 经 root 无人值守直接完成（Vector 可以，官方不行）。 */
-        public boolean cliWritesUsable() { return flavor == FLAVOR_VECTOR && cli != null; }
+        public boolean cliWritesUsable() { return flavor == FLAVOR_VECTOR && "cli".equals(cliName) && cli != null; }
 
         public String displayName() {
             if (flavor == FLAVOR_NONE) return "未检测到";
@@ -75,7 +75,7 @@ public final class FrameworkDetector {
     public static Info detect() {
         String script =
                 "for id in zygisk_lsposed zygisk_vector; do\n" +
-                "  for base in /data/adb/modules_update /data/adb/modules; do\n" +
+                "  for base in /data/adb/modules /data/adb/modules_update; do\n" +
                 "    d=\"$base/$id\"\n" +
                 "    if [ -f \"$d/module.prop\" ]; then\n" +
                 "      disabled=0\n" +
@@ -121,11 +121,23 @@ public final class FrameworkDetector {
         }
         if (candidates.isEmpty()) return NONE;
 
-        // 优先用管理器包名确定活动分支；否则取第一个活动模块。
+        // Vector 管理器可能寄生在模块内、不出现在 PackageManager 里；
+        // 因此优先采用「模块目录自带的 cli」作为活动 Vector 的判据（4.8.0）。
         Info picked = null;
         for (Info info : candidates) {
-            if (info.flavor == FLAVOR_VECTOR && hasVectorManager) { picked = info; break; }
-            if (info.flavor == FLAVOR_OFFICIAL && hasOfficialManager) { picked = info; break; }
+            if (info.isVector() && "cli".equals(info.cliName)
+                    && info.moduleDir.startsWith("/data/adb/modules/")
+                    && info.cli != null && info.cli.startsWith(info.moduleDir)) {
+                picked = info;
+                break;
+            }
+        }
+        // 其余情况再用已安装管理器包名判定。
+        if (picked == null) {
+            for (Info info : candidates) {
+                if (info.flavor == FLAVOR_VECTOR && hasVectorManager) { picked = info; break; }
+                if (info.flavor == FLAVOR_OFFICIAL && hasOfficialManager) { picked = info; break; }
+            }
         }
         if (picked == null) picked = candidates.get(0);
 

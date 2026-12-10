@@ -85,6 +85,7 @@ public class MainActivity extends AppCompatActivity {
     private RootScopeManager rootScope;
     private volatile boolean rootMode = false;
     private volatile boolean pickerApplying = false; // 守护进程重启期间忽略重复点选
+    private volatile long lastScopeRefreshMs = 0L;   // onResume 状态刷新节流（避免每次前台 3 次 root shell）
     private TextView lspStatusTv; // 设置页 LSPosed 框架状态行
     private TextView homeHeaderTv; // 主页额头：已连接 XX（框架名 + 版本）
     private View homeHeaderDot;    // 主页额头状态圆点
@@ -208,8 +209,22 @@ public class MainActivity extends AppCompatActivity {
             }
             final FrameworkDetector.Info fwFinal = fw;
             boolean wasRootMode = rootMode;
+            boolean fwUsable = fw != null && fw.flavor != FrameworkDetector.FLAVOR_NONE;
             java.util.Set<String> rootScopeSet = root ? rootScope.readScope() : null;
-            if (rootScopeSet != null) {
+            if (root && fwUsable) {
+                // 4.8.0：框架可用即进入 root 直写模式。读库失败只表示「状态未知」，
+                // 不再整体退化到该框架上永远连不上的 libxposed（此前「未连接」的根因）
+                rootMode = true;
+                scopeDbEnabled = true;
+                if (rootScopeSet != null) {
+                    scopeDbLoaded = true;
+                    synchronized (scopeDbTargets) {
+                        scopeDbTargets.clear();
+                        scopeDbTargets.addAll(rootScopeSet);
+                    }
+                    applyPendingScopeIfNeeded(rootScopeSet);
+                }
+            } else if (rootScopeSet != null) {
                 rootMode = true;
                 scopeDbLoaded = true;
                 scopeDbEnabled = true;
@@ -384,16 +399,23 @@ public class MainActivity extends AppCompatActivity {
 
     private void setHeaderDot(int color) {
         if (homeHeaderDot == null) return;
-        android.graphics.drawable.GradientDrawable g =
-                (android.graphics.drawable.GradientDrawable) homeHeaderDot.getBackground();
-        if (g != null) g.setColor(color);
+        // 4.8.0：背景可能不是 GradientDrawable（主题/自定义 drawable），强转会崩；直接重建
+        android.graphics.drawable.GradientDrawable dot =
+                new android.graphics.drawable.GradientDrawable();
+        dot.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dot.setColor(color);
+        homeHeaderDot.setBackground(dot);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        // 异步刷新 LSPosed 作用域状态（主页可见「作用域✓/未授权」）
-        refreshScopeStatus();
+        // 异步刷新 LSPosed 作用域状态（4 秒内重复进前台不再重复拷库/多次 root）
+        long now = System.currentTimeMillis();
+        if (now - lastScopeRefreshMs > 4000L) {
+            lastScopeRefreshMs = now;
+            refreshScopeStatus();
+        }
         // 兜底：已连接 libxposed 框架时作用域由 requestScope/removeScope 维护，无需写库；
         // 仅老框架（无 libxposed service）回退 root 写库同步（无目标/非 LSPosed 环境自动跳过，不打扰）
         // 3.9.2: 不再 root 写 LSPosed 库（全局注入+哨兵即可，避免与手动勾选冲突）
@@ -1402,8 +1424,23 @@ public class MainActivity extends AppCompatActivity {
                         final PickerRow pr = new PickerRow(e.pkg, n, dot, chk);
                         pickerRows.put(e.pkg, pr);
 
-                        // 点击直接切换作用域（勾选=请求并下发批准通知；再点=移除）
+                        // 点选 = 加入目标（写入框架作用域）；长按 = 从目标移除
                         row.setOnClickListener(v -> toggleScopeFromPicker(pr, pickerRows));
+                        row.setOnLongClickListener(v -> {
+                            if (!Config.isTargetPackage(MainActivity.this, pr.pkg)) return true;
+                            Config.removeTargetPackage(MainActivity.this, pr.pkg);
+                            if (rootMode && rootScope != null) {
+                                submitScopeChangeFromRoot(Config.getTargetPackages(MainActivity.this),
+                                        pr.pkg, false, null,
+                                        () -> { for (PickerRow r : pickerRows.values()) updatePickerRow(r); });
+                            } else {
+                                updatePickerRow(pr);
+                            }
+                            Toast.makeText(MainActivity.this,
+                                    t("已移除: ", "Removed: ", "Удалено: ") + pr.pkg,
+                                    Toast.LENGTH_SHORT).show();
+                            return true;
+                        });
                         updatePickerRow(pr);
 
                         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
@@ -1621,8 +1658,15 @@ public class MainActivity extends AppCompatActivity {
         final String pkg = pr.pkg;
         if (pickerApplying) return; // 守护进程重启中，忽略重复点选
         getSharedPreferences("devicereset_ui", MODE_PRIVATE).edit().putString("last_target_pkg", pkg).apply();
-        // 图二是纯“目标选择”：以是否为目标（而非注入状态）决定增删，保证行始终可点
-        final boolean adding = !Config.isTargetPackage(this, pkg);
+        // 图二只做“选择”：点选即加入。已在列表则直接返回（不再把“再点一下”当成移除，
+        // 否则用户会误以为已选中的应用无法操作）。移除统一走图一长按 / 图二长按（4.8.0）
+        if (Config.isTargetPackage(this, pkg)) {
+            Toast.makeText(this,
+                    t("已在目标列表: ", "Already a target: ", "Уже в списке: ") + pkg,
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final boolean adding = true;
 
         // ================= root 直写：每次点选立即同步、零点击、无通知 =================
         if (rootMode) {
@@ -2108,9 +2152,9 @@ public class MainActivity extends AppCompatActivity {
 
         // 作用域使用说明：应用内全托管，无需勾选系统框架
         TextView scopeTip = new TextView(this);
-        scopeTip.setText(t("无需勾选「系统框架」。在「应用」页点「＋ 选择应用」，点选目标后下拉通知栏、点授权通知上的「批准」即可（无需打开框架管理器）；之后重新打开目标应用即生效。再点一次该应用可移除作用域。",
-                "No need to tick \"System Framework\". On the Apps tab tap \"+ Select App\", choose a target, then pull down the notification shade and tap Approve on the authorization notification (no manager needed); reopen the target app to apply. Tap the app again to remove it.",
-                "Отмечать «Системный фреймворк» не нужно. На вкладке «Приложения» нажмите «+ Выбрать приложение», выберите цель, опустите шторку и нажмите «Одобрить» (менеджер не нужен); перезапустите приложение. Повторное нажатие убирает область."));
+        scopeTip.setText(t("点选即写入框架作用域，无需打开框架管理器：Vector 即时生效；官方 LSPosed 写入后自动软重启框架（约 1 分钟）。点选只加入，长按可移除；之后重新打开目标应用即生效。",
+                "Selecting an app writes the framework scope directly — no need to open the manager: instant on Vector, and on official LSPosed the framework is soft-restarted automatically (about 1 min). Tap to add, long-press to remove; reopen the target app to apply.",
+                "Выбор приложения сразу записывает область фреймворка — менеджер открывать не нужно: в Vector мгновенно, в официальном LSPosed выполняется мягкая перезагрузка фреймворка (около 1 мин). Нажатие — добавить, долгое нажатие — убрать."));
         scopeTip.setTextSize(12);
         scopeTip.setTextColor(COLOR_GRAY);
         LinearLayout.LayoutParams tipLp = new LinearLayout.LayoutParams(
@@ -2725,9 +2769,9 @@ public class MainActivity extends AppCompatActivity {
     private void showAboutDialog() {
         new AlertDialog.Builder(this)
                 .setTitle("DeviceResetSpoofer")
-                .setMessage(t("版本：4.6.2\n\n自动识别官方 LSPosed 与 JingMatrix/Vector 双分支的设备伪装模块，主页额头显示「已连接 XX」。\n\n在「应用」页点「＋选择应用」点选目标：Vector 经 cli 即时生效；官方分支直写库后执行「框架软重启」（zygote 重启，约 1 分钟，不重启手机）重建桥接，解决管理器打不开/框架未连接问题，重启后管理器可正常打开。打开详情「随机」或「自定义」→ 重新打开目标应用即生效；绿色「已注入✓」即已生效。长按删除会同步移除框架作用域；框架繁忙时操作自动排队。\n支持中文 / English / Русский",
-                        "Version: 4.6.1\n\nDevice spoofing module that auto-detects both official LSPosed and JingMatrix/Vector; the home header shows \"Connected to XX\".\n\nOn the Apps tab tap \"+ Select App\": Vector applies instantly via cli, official via graceful stop + direct-write + daemon restart in a few seconds (serialized, no duplicate spawns) — no notification tap -> open its detail, Random / Customize -> reopen the app; a green \"Injected✓\" means it is active. Long-press remove also drops the framework scope; changes are queued and retried automatically when the framework is busy.\nSupports Chinese / English / Russian",
-                        "Версия: 4.6.1\n\nМодуль подмены устройства, автоматически определяющий официальный LSPosed и JingMatrix/Vector; в шапке главной страницы отображается «Подключено к XX».\n\nНа вкладке «Приложения» нажмите «+ Выбрать приложение»: Vector применяется мгновенно через cli, официальный — через корректную остановку, прямую запись и перезапуск демона за несколько секунд (серийно, без повторных запусков), без нажатия на уведомление -> откройте детали, «Случайно»/«Настроить» -> перезапустите приложение; зелёное «Внедрено✓» означает, что модуль активен. Долгое нажатие для удаления также убирает область фреймворка; при занятости фреймворка изменения ставятся в очередь и применяются автоматически.\nПоддерживает 中文 / English / Русский"))
+                .setMessage(t("版本：4.8.0\n\n自动识别官方 LSPosed 与 JingMatrix/Vector 双分支的设备伪装模块，主页额头显示「已连接 XX」。\n\n在「应用」页点「＋选择应用」点选目标：Vector 经 cli 即时生效；官方分支直写库后执行「框架软重启」（zygote 重启，约 1 分钟，不重启手机）重建桥接，解决管理器打不开/框架未连接问题，重启后管理器可正常打开。打开详情「随机」或「自定义」→ 重新打开目标应用即生效；绿色「已注入✓」即已生效。长按删除会同步移除框架作用域；框架繁忙时操作自动排队。\n支持中文 / English / Русский",
+                        "Version: 4.8.0\n\nDevice spoofing module that auto-detects both official LSPosed and JingMatrix/Vector; the home header shows \"Connected to XX\".\n\nOn the Apps tab tap \"+ Select App\": Vector applies instantly via cli, official via graceful stop + direct-write + daemon restart in a few seconds (serialized, no duplicate spawns) — no notification tap -> open its detail, Random / Customize -> reopen the app; a green \"Injected✓\" means it is active. Long-press remove also drops the framework scope; changes are queued and retried automatically when the framework is busy.\nSupports Chinese / English / Russian",
+                        "Версия: 4.8.0\n\nМодуль подмены устройства, автоматически определяющий официальный LSPosed и JingMatrix/Vector; в шапке главной страницы отображается «Подключено к XX».\n\nНа вкладке «Приложения» нажмите «+ Выбрать приложение»: Vector применяется мгновенно через cli, официальный — через корректную остановку, прямую запись и перезапуск демона за несколько секунд (серийно, без повторных запусков), без нажатия на уведомление -> откройте детали, «Случайно»/«Настроить» -> перезапустите приложение; зелёное «Внедрено✓» означает, что модуль активен. Долгое нажатие для удаления также убирает область фреймворка; при занятости фреймворка изменения ставятся в очередь и применяются автоматически.\nПоддерживает 中文 / English / Русский"))
                 .setPositiveButton(t("确定", "OK", "ОК"), null)
                 .show();
     }
@@ -2837,15 +2881,21 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle(t("发现新版本 v", "New version v", "Доступна новая версия v") + latest)
                 .setMessage(t("检测到新版本，是否下载？", "New version detected. Download?", "Обнаружена новая версия. Скачать?"))
                 .setPositiveButton(t("下载", "Download", "Скачать"), (d, w) -> {
-                    // CI 发布产物名为 DeviceResetSpoofer-{tag}.apk（tag=versionCode-versionName）
-                    String asset = "DeviceResetSpoofer-" + tag + ".apk";
-                    String direct = "https://github.com/" + UPDATE_REPO + "/releases/download/" + tag + "/" + asset;
+                    // 4.8.0：CI 产物前缀历史上改过（DeviceResetSpooferX-/DeviceResetSpoofer-），
+                    // 两种名字都试，避免改名后应用内更新 404
+                    String[] names = {
+                            "DeviceResetSpooferX-" + tag + ".apk",
+                            "DeviceResetSpoofer-" + tag + ".apk"};
                     String[] mirrors = {"https://ghfast.top/", "https://gh-proxy.com/", "https://ghproxy.net/",
                             "https://mirror.ghproxy.com/", "https://github.moeyy.xyz/"};
-                    String[] urls = new String[mirrors.length + 1];
-                    for (int i = 0; i < mirrors.length; i++) urls[i] = mirrors[i] + direct;
-                    urls[mirrors.length] = direct;
-                    AppDownloader.start(this, urls, REPO_HOME_URL, asset, latest, currentLang);
+                    java.util.List<String> urlList = new java.util.ArrayList<>();
+                    for (String nm : names) {
+                        String direct = "https://github.com/" + UPDATE_REPO + "/releases/download/" + tag + "/" + nm;
+                        for (String m : mirrors) urlList.add(m + direct);
+                        urlList.add(direct);
+                    }
+                    AppDownloader.start(this, urlList.toArray(new String[0]), REPO_HOME_URL,
+                            names[0], latest, currentLang);
                 })
                 .setNegativeButton(t("取消", "Cancel", "Отмена"), null)
                 .show();

@@ -110,7 +110,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           cp app/build/outputs/apk/release/app-release.apk ./DeviceResetSpooferX-${{ github.ref_name }}.apk
-          ls -la DeviceResetSpooferX-${{ github.ref_name }}.apk
+          # 兼容旧命名：应用内更新历史上按 DeviceResetSpoofer-{tag}.apk 取包
+          cp app/build/outputs/apk/release/app-release.apk ./DeviceResetSpoofer-${{ github.ref_name }}.apk
+          ls -la DeviceResetSpooferX-${{ github.ref_name }}.apk DeviceResetSpoofer-${{ github.ref_name }}.apk
 
       - name: Create GitHub Release (tag only)
         if: startsWith(github.ref, 'refs/tags/')
@@ -119,5 +121,6 @@ jobs:
           name: DeviceResetSpooferX ${{ github.ref_name }}
           files: |
             DeviceResetSpooferX-${{ github.ref_name }}.apk
+            DeviceResetSpoofer-${{ github.ref_name }}.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

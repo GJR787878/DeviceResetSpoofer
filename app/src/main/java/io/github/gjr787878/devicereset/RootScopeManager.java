@@ -231,12 +231,44 @@ public final class RootScopeManager {
 
     // ============================== 读取作用域 ==============================
 
+    /** Vector CLI 读取作用域（{@code cli --json scope ls}）。非 Vector / 失败返回 null。 */
+    private Set<String> readScopeViaCli() {
+        try {
+            FrameworkDetector.Info fw = FrameworkDetector.detect();
+            if (fw == null || !fw.cliWritesUsable()) return null;
+            Result r = runRoot("'" + fw.cli + "' --json scope ls '" + MODULE_PKG + "' 2>&1");
+            if (!r.ok() || r.output.isEmpty()) return null;
+            String out = r.output;
+            int lb = out.indexOf('{'), rb = out.lastIndexOf('}');
+            if (lb < 0 || rb <= lb) return null;
+            org.json.JSONObject resp = new org.json.JSONObject(out.substring(lb, rb + 1));
+            if (!resp.optBoolean("success", false)) return null;
+            org.json.JSONArray arr = resp.optJSONArray("data");
+            if (arr == null) return null;
+            Set<String> scope = new LinkedHashSet<>();
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String pkg = o.optString("APP_PACKAGE", "");
+                if (!pkg.isEmpty()) scope.add(pkg);
+            }
+            Log.i(TAG, "readScopeViaCli: " + scope.size() + " entries");
+            return scope;
+        } catch (Throwable t) {
+            Log.w(TAG, "readScopeViaCli failed: " + t.getMessage());
+            return null;
+        }
+    }
+
     /** 读取本模块当前作用域包名集合。失败返回 null。应用中（重启窗口）调用直接返回 null。 */
     public Set<String> readScope() {
         if (isApplying()) {
             Log.i(TAG, "readScope: framework applying, skip read to avoid half-written db");
             return null;
         }
+        // Vector：官方 CLI 直接读作用域，免拷库/免解析数据库（4.8.0 首选）
+        Set<String> viaCli = readScopeViaCli();
+        if (viaCli != null) return viaCli;
         if (!stageFromDevice(LIVE_DB)) { Log.e(TAG, "readScope: stageFromDevice failed"); return null; }
         Set<String> scope = new LinkedHashSet<>();
         SQLiteDatabase sql = null;
@@ -324,11 +356,22 @@ public final class RootScopeManager {
                 return false;
             }
 
+            // 全量作用域：system（全局注入）+ android + 模块自身（自注入/libxposed）
+            // 注意 Vector 的 `scope set` 是【全量覆盖】，漏掉任何一项都会把对应能力踢掉（4.8.0 修复）
+            Set<String> fullScope = new LinkedHashSet<>();
+            fullScope.add("system");
+            fullScope.add("android");
+            fullScope.add(MODULE_PKG);
+            if (targetPkgs != null) {
+                for (String p : targetPkgs) {
+                    if (p != null && !p.isEmpty()) fullScope.add(p);
+                }
+            }
+
             // ---- Vector：cli 直写（守护进程内部处理，零重启）----
             if (fw.cliWritesUsable()) {
-                boolean ok = applyViaCli(fw.cli, targetPkgs);
-                Log.i(TAG, "syncScope via cli (Vector): " + ok
-                        + ", targets=" + (targetPkgs == null ? 0 : targetPkgs.size()));
+                boolean ok = applyViaCli(fw.cli, fullScope);
+                Log.i(TAG, "syncScope via cli (Vector): " + ok + ", scope=" + fullScope.size());
                 return ok;
             }
 
@@ -336,11 +379,7 @@ public final class RootScopeManager {
             // lspctl 写作用域要求调用进程祖先链含 adbd。本地起 adbd TCP 端口，
             // 用内置 ADB 协议客户端（公钥已 root 写入 adb_keys，免授权弹窗）
             // 经 adbd 执行 lspctl scope set，即时生效。
-            Set<String> fullScope = new LinkedHashSet<>();
-            fullScope.add("system"); // 系统框架只写 system（不写 android）
-            fullScope.add(MODULE_PKG); // 模块自身：使模块 UI 进程被框架注入，
-                                       // libxposed service 可连接（免重启兜底通道）
-            if (targetPkgs != null) fullScope.addAll(targetPkgs);
+            // fullScope 已在上方统一构建（system + android + 模块自身 + 目标）
 
             boolean adbdOk = applyViaAdbd(fw, fullScope);
             if (adbdOk) {
@@ -457,7 +496,10 @@ public final class RootScopeManager {
         int n = targets == null ? 0 : targets.size();
         String script;
         if (n == 0) {
-            script = "'" + cli + "' --json modules disable '" + MODULE_PKG + "' 2>&1";
+            // 4.8.0：不再 disable 模块（删完最后一个目标会把模块关掉，必须回管理器重开）；
+            // 改为只保留 system + android + 自身
+            script = "'" + cli + "' --json scope set '" + MODULE_PKG + "' 'system/0' 'android/0' '"
+                    + MODULE_PKG + "/0' 2>&1";
         } else {
             StringBuilder args = new StringBuilder();
             for (String p : targets) {
@@ -832,6 +874,11 @@ public final class RootScopeManager {
             FrameworkDetector.Info fw = FrameworkDetector.detect();
             if (fw.flavor == FrameworkDetector.FLAVOR_NONE) {
                 Log.e(TAG, "ensureDaemon: framework not detected"); return false;
+            }
+            if (fw.isVector()) {
+                // Vector 的守护进程叫 vectord，由框架自己管理生命周期；按 lspd 去重启会打断桥接
+                Log.i(TAG, "ensureDaemon: Vector manages its own daemon, skip");
+                return fw.cliWritesUsable();
             }
             String daemon = fw.moduleDir + "daemon";
             String lspctl = fw.moduleDir + "lspctl";

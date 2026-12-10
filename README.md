@@ -45,16 +45,16 @@ The two branches share the same directories, process name and database (`/data/a
 
 | Framework | Manager package | Module id | CLI | Scope write |
 |---|---|---|---|---|
-| **Official LSPosed** (e.g. v2.2.1-7912) | `org.lsposed.manager` | `zygisk_lsposed` | `lspctl` | Direct DB write + restart daemon (a few seconds) |
+| **Official LSPosed** (e.g. v2.2.1-7912) | `org.lsposed.manager` | `zygisk_lsposed` | `lspctl` | Direct DB write + framework soft restart (~1 min, no phone reboot) |
 | **Vector / JingMatrix** (e.g. v2.2-3080) | `org.matrix.vector.manager` | `zygisk_vector` | `cli` | Instant via `cli` (no restart) |
 
-> Why official LSPosed needs a daemon restart: `lspctl` write commands are gated by developer mode plus a CLI-origin verifier that requires an ADB ancestor process — an unattended app over `su` cannot pass. So the module writes the DB directly and restarts only the `lspd` daemon (**not the phone**). The readiness poll is extended to ~90 s to cover first-time dex2oat; on failure the previous DB is restored automatically so the framework is never left half-activated.
+> Why official LSPosed needs a daemon restart: `lspctl` write commands are gated by developer mode plus a CLI-origin verifier that requires an ADB ancestor process — an unattended app over `su` cannot pass. So the module writes the DB directly and then triggers a **framework soft restart** (zygote + system_server, about 1 minute, the screen goes black; the phone itself is **not** rebooted). The readiness poll covers first-time dex2oat; on failure the previous DB is restored automatically so the framework is never left half-activated.
 
 ### ✨ Features
 
 - **Auto-detection of both branches**: header shows "Connected to LSPosed / Vector" with version; the correct scheme is picked automatically
 - **No framework manager needed**: enable the module once, then add/remove targets and write identities entirely in this app
-- **Applies instantly / a few seconds**: Vector applies instantly; official restarts only the daemon for a few seconds — no phone reboot
+- **Applies instantly / about a minute**: Vector applies instantly; official LSPosed soft-restarts the framework (about 1 min, black screen) — the phone itself is not rebooted
 - **Manual trigger**: adding a target to the list is NOT applying — tap **Random / Customize → Save** in its detail dialog
 - **Reliable uncheck**: scope is fully overwritten; removing every target disables the module. Only this module's own rows are touched — other modules are unaffected
 - **Sentinel-driven injection**: only processes whose private dir contains a readable `.identity_sentinel` get hooked; everything else is skipped
@@ -108,7 +108,7 @@ The two branches share the same directories, process name and database (`/data/a
 ### ❓ FAQ
 
 **Q: Do I need to reboot when I check a new app?**
-A: No. With Vector it applies instantly; with official LSPosed only the `lspd` daemon restarts for a few seconds (the phone itself does not reboot). Then reopen the target.
+A: No. With Vector it applies instantly; with official LSPosed the framework is soft-restarted (about 1 min, the screen goes black, the phone itself does not reboot). Then reopen the target.
 
 **Q: Will other modules be affected?**
 A: No. The module only edits its own rows. On official LSPosed, apps launched during the few-seconds restart may briefly skip injection; already-running apps are unaffected.
@@ -158,7 +158,7 @@ A: Some apps cache identity on first launch. Use **Clear Data** in the detail di
 
 | 框架 | 管理器包名 | 模块 id | CLI | 作用域写入 |
 |---|---|---|---|---|
-| **官方 LSPosed**（如 v2.2.1-7912） | `org.lsposed.manager` | `zygisk_lsposed` | `lspctl` | 直写库 + 重启守护进程（几秒） |
+| **官方 LSPosed**（如 v2.2.1-7912） | `org.lsposed.manager` | `zygisk_lsposed` | `lspctl` | 直写库 + 框架软重启（约 1 分钟，不重启手机） |
 | **Vector / JingMatrix**（如 v2.2-3080） | `org.matrix.vector.manager` | `zygisk_vector` | `cli` | 经 `cli` 即时生效（无重启） |
 
 > 为什么官方需要重启守护进程：`lspctl` 的写命令被开发者模式 + CLI 来源校验（要求进程祖先链含 adbd、有 ADB 连接）挡住，App 经 su 无人值守无法通过。因此模块直写库后只重启 `lspd` 守护进程（**不是重启手机**）；就绪轮询放宽到约 90 秒以覆盖首次 dex2oat，失败时自动恢复旧库，绝不把框架留在半激活状态。
@@ -167,7 +167,7 @@ A: Some apps cache identity on first launch. Use **Clear Data** in the detail di
 
 - **双分支自动检测**：额头显示「已连接 LSPosed / Vector」及版本，自动选择对应方案
 - **免开框架管理器**：仅启用一次模块，之后增删目标、写伪装值全部在本应用内完成
-- **即时 / 几秒生效**：Vector 即时；官方只重启几秒守护进程，不重启手机
+- **即时 / 约 1 分钟生效**：Vector 即时；官方 LSPosed 软重启框架（约 1 分钟，屏幕短暂变黑），不重启手机
 - **手动触发**：把应用加入目标列表 ≠ 生效；需在详情弹窗点击**随机/自定义 → 保存**
 - **取消勾选可靠**：作用域全量覆盖，一个目标都不剩则禁用模块；只操作本模块自己的行，其他模块不受影响
 - **哨兵驱动注入**：只有私有目录存在可读 `.identity_sentinel` 的进程才注入 Hook，其余跳过
@@ -221,10 +221,10 @@ A: Some apps cache identity on first launch. Use **Clear Data** in the detail di
 ### ❓ 常见问题
 
 **Q：每次勾选新应用都要重启吗？**
-A：不用。Vector 即时生效；官方 LSPosed 只重启 `lspd` 守护进程几秒（手机本身不重启），然后重新打开目标即可。
+A：不用。Vector 即时生效；官方 LSPosed 会软重启框架（约 1 分钟、屏幕短暂变黑，手机本身不重启），完成后重新打开目标即可。
 
 **Q：手机里的其他模块会受影响吗？**
-A：不会。模块只改自己的行。官方 LSPosed 重启的几秒内，新启动的应用可能短暂不注入；已运行的应用不受影响。
+A：不会。模块只改自己的行。官方 LSPosed 软重启的约 1 分钟内所有应用会被系统重启一次，完成后恢复；不会丢失应用数据。
 
 **Q：把应用加入列表了，为什么没生效？**
 A：加入目标只是管理列表。打开详情点击**随机/自定义 → 保存**才会写入身份。
@@ -271,7 +271,7 @@ A：部分应用首次启动缓存身份。在详情弹窗使用**清空数据**
 
 | Фреймворк | Пакет менеджера | id модуля | CLI | Запись области |
 |---|---|---|---|---|
-| **Официальный LSPosed** (напр. v2.2.1-7912) | `org.lsposed.manager` | `zygisk_lsposed` | `lspctl` | Прямая запись БД + перезапуск демона (несколько секунд) |
+| **Официальный LSPosed** (напр. v2.2.1-7912) | `org.lsposed.manager` | `zygisk_lsposed` | `lspctl` | Прямая запись БД + мягкий перезапуск фреймворка (около 1 мин, без перезагрузки телефона) |
 | **Vector / JingMatrix** (напр. v2.2-3080) | `org.matrix.vector.manager` | `zygisk_vector` | `cli` | Мгновенно через `cli` (без перезапуска) |
 
 > Почему официальному LSPosed нужен перезапуск демона: команды записи `lspctl` защищены режимом разработчика и проверкой источника CLI, требующей процесс-предок adbd — приложение без участия пользователя через `su` пройти не может. Поэтому модуль пишет БД напрямую и перезапускает только демон `lspd` (**не телефон**). Опрос готовности продлён до ~90 с для покрытия первого dex2oat; при сбое прежняя БД восстанавливается автоматически.
@@ -280,7 +280,7 @@ A：部分应用首次启动缓存身份。在详情弹窗使用**清空数据**
 
 - **Автоопределение обеих веток**: в шапке «Подключено к LSPosed / Vector» с версией, схема выбирается автоматически
 - **Без менеджера фреймворка**: включите модуль один раз, затем добавление/удаление целей и запись идентичности — в этом приложении
-- **Мгновенно / несколько секунд**: Vector мгновенно; официальный перезапускает только демон на несколько секунд — без перезагрузки телефона
+- **Мгновенно / около минуты**: Vector мгновенно; официальный LSPosed выполняет мягкий перезапуск фреймворка (около 1 мин, экран гаснет) — телефон не перезагружается
 - **Ручной запуск**: добавление в список ≠ применение — нажмите **«Случайно»/«Настроить» → Сохранить**
 - **Надёжное снятие отметки**: область полностью перезаписывается; при отсутствии целей модуль отключается. Затрагиваются только строки этого модуля
 - **Инъекция по сторожевому файлу**: хуки ставятся только при наличии читаемого `.identity_sentinel`
@@ -332,10 +332,10 @@ A：部分应用首次启动缓存身份。在详情弹窗使用**清空数据**
 ### ❓ Часто задаваемые вопросы
 
 **Q: Нужно ли перезагружаться при выборе нового приложения?**
-A: Нет. Vector применяет мгновенно; официальный LSPosed перезапускает только демон `lspd` на несколько секунд (телефон не перезагружается), затем откройте цель.
+A: Нет. Vector применяет мгновенно; официальный LSPosed выполняет мягкий перезапуск фреймворка (около 1 мин, экран гаснет, телефон не перезагружается), затем откройте цель.
 
 **Q: Повлияют ли другие модули?**
-A: Нет. Редактируются только строки этого модуля. На официальном LSPosed приложения, запущенные в течение нескольких секунд перезапуска, могут кратко пропустить инъекцию; уже запущенные не затрагиваются.
+A: Нет. Редактируются только строки этого модуля. При мягком перезапуске официального LSPosed все приложения перезапускаются системой в течение ~1 минуты, затем всё восстанавливается; данные не теряются.
 
 **Q: Добавил приложение, но ничего не изменилось?**
 A: Добавление только управляет списком. Откройте детали и нажмите **«Случайно»/«Настроить» → Сохранить**.

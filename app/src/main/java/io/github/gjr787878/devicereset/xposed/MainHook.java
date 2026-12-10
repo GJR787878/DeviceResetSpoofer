@@ -191,11 +191,15 @@ public class MainHook implements IXposedHookLoadPackage {
     /** 注入探测：任何进程被 LSPosed 注入都写一行（证明全局注入覆盖所有进程）。
      * 写在进程自身外部目录，导出日志扫描 .drs_probe.log 即可确认。 */
     private void writeProbeLog(String pkg) {
+        // 4.8.0：默认关闭（每个进程都写文件会造成无上限的垃圾文件与热路径 I/O）；
+        // 需要排查时在模块配置里打开 probe_log，且单文件上限 64KB
+        if (!getPrefBoolean("probe_log", false)) return;
         try {
             java.io.File ext = new java.io.File(android.os.Environment.getExternalStorageDirectory(),
                     "Android/data/" + pkg + "/files");
             ext.mkdirs();
             java.io.File f = new java.io.File(ext, ".drs_probe.log");
+            if (f.length() > 64 * 1024) return;
             java.io.FileOutputStream fos = new java.io.FileOutputStream(f, true);
             fos.write(("probe ts=" + System.currentTimeMillis() + " pkg=" + pkg + " injected\n").getBytes("UTF-8"));
             fos.close();
