@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 项目统一圆角：DRS 用 24dp，不与其他数值混用（§3.6） -->
+    <dimen name="glass_corner_radius">24dp</dimen>
+</resources>

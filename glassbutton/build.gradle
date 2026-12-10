@@ -1,0 +1,43 @@
+// 玻璃拟态按钮组件库模块
+plugins {
+    id 'com.android.library'
+    id 'maven-publish'
+}
+
+android {
+    namespace 'com.gjr.glassbutton'
+    compileSdk 34
+
+    defaultConfig {
+        minSdk 26
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    publishing {
+        singleVariant("release") {
+            withSourcesJar()
+        }
+    }
+}
+
+dependencies {
+    // 纯 Android framework 实现，无任何第三方依赖
+}
+
+// JitPack 发布配置：version 由 JitPack 自动注入（= git tag 名），无需硬编码
+afterEvaluate {
+    publishing {
+        publications {
+            release(MavenPublication) {
+                groupId = 'com.github.GJR787878'
+                artifactId = 'GlassButtons'
+                version = project.findProperty('VERSION_NAME') ?: '1.0.0'
+                from components.release
+            }
+        }
+    }
+}

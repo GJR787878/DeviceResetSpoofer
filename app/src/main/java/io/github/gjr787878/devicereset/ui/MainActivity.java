@@ -64,7 +64,7 @@ public class MainActivity extends AppCompatActivity {
 
     private String currentLang;
     private FrameLayout contentFrame;
-    private Button navApps, navSettings;
+    private com.gjr.glassbutton.GlassNavBar navBar;
     private LinearLayout appListContainer;
     private TextView appCountText;
     // 页面视图缓存：切换 Tab 不再整页重建导致黑屏重载
@@ -429,66 +429,64 @@ public class MainActivity extends AppCompatActivity {
         contentFrame = new FrameLayout(this);
         FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        contentLp.bottomMargin = Math.round(80 * d);
+        if (getResources().getConfiguration().smallestScreenWidthDp >= 600) {
+            // §3.4 / §6 #27：平板左侧竖排导航，内容区必须让出约 120dp
+            contentLp.leftMargin = Math.round(120 * d);
+        } else {
+            // §3.6.1 悬浮导航避让：底部留出导航高度 + 边距
+            contentLp.bottomMargin = Math.round(96 * d);
+        }
         root.addView(contentFrame, contentLp);
 
-        LinearLayout navBar = new LinearLayout(this);
-        navBar.setOrientation(LinearLayout.HORIZONTAL);
-        navBar.setGravity(Gravity.CENTER);
-        GradientDrawable navBg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xF06A6A72, 0x882C2C2E});
-        navBg.setCornerRadius(28 * d);
-        navBg.setStroke(Math.round(1 * d), 0x55FFFFFF);
-        navBar.setBackground(navBg);
-        FrameLayout.LayoutParams navLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Math.round(64 * d));
-        navLp.gravity = Gravity.BOTTOM;
-        navLp.leftMargin = Math.round(16 * d);
-        navLp.rightMargin = Math.round(16 * d);
-        navLp.bottomMargin = Math.round(16 * d);
+        // §3.6 底部导航是固定组件：用组件库 GlassNavBar，不自拼按钮（选中态圆角/磨砂背景都由它维护）
+        // §3.4 平板断点 smallestScreenWidthDp >= 600：导航改左侧竖排悬浮胶囊，内容让出宽度
+        final boolean tablet = getResources().getConfiguration().smallestScreenWidthDp >= 600;
+
+        navBar = new com.gjr.glassbutton.GlassNavBar(this);
+        navBar.setCornerRadius(24f);       // 项目统一圆角 24dp
+        navBar.setHeightDp(64f);
+        navBar.setSideWidthDp(72f);
+        navBar.addItem(getDrawable(io.github.gjr787878.devicereset.R.drawable.ic_nav_apps), t("应用", "Apps", "Приложения"));
+        navBar.addItem(getDrawable(io.github.gjr787878.devicereset.R.drawable.ic_nav_settings), t("设置", "Settings", "Настройки"));
+        navBar.setOnItemSelectedListener(this::showTab);
+
+        FrameLayout.LayoutParams navLp;
+        if (tablet) {
+            // 切竖排会同步把磨砂渐变改成左实右透（§3.6.1）
+            navBar.setOrientation(LinearLayout.VERTICAL);
+            navLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, Math.round(320 * d));
+            navLp.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+            navLp.leftMargin = Math.round(16 * d);
+        } else {
+            navLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            navLp.gravity = Gravity.BOTTOM;
+            navLp.leftMargin = Math.round(16 * d);
+            navLp.rightMargin = Math.round(16 * d);
+            navLp.bottomMargin = Math.round(16 * d);
+        }
         root.addView(navBar, navLp);
 
-        navApps = makeNavButton();
-        navSettings = makeNavButton();
-        LinearLayout.LayoutParams navBtnLp = new LinearLayout.LayoutParams(
-                0, Math.round(48 * d), 1f);
-        navBtnLp.leftMargin = Math.round(4 * d);
-        navBtnLp.rightMargin = Math.round(4 * d);
-        navBar.addView(navApps, navBtnLp);
-        navBar.addView(navSettings, navBtnLp);
-
         setContentView(root);
-        switchTab(0);
+        showTab(0);
     }
 
-    private Button makeNavButton() {
-        Button b = new Button(this);
-        b.setTextSize(15);
-        b.setAllCaps(false);
-        b.setBackgroundColor(Color.TRANSPARENT);
-        return b;
-    }
-
-    private void switchTab(int idx) {
+    /**
+     * 切换页签。视图只构建一次后缓存，切回时不重新加载。
+     *
+     * @param idx 0 = 应用页，1 = 设置页
+     */
+    private void showTab(int idx) {
         boolean isApps = idx == 0;
-        // 只在首次进入时构建页面，之后复用缓存视图（避免黑屏重新加载）
         if (isApps && cachedAppsPage == null) cachedAppsPage = buildAppsPage();
         if (!isApps && cachedSettingsPage == null) cachedSettingsPage = buildSettingsPage();
         contentFrame.removeAllViews();
         contentFrame.addView(isApps ? cachedAppsPage : cachedSettingsPage);
-        float d = getResources().getDisplayMetrics().density;
-        GradientDrawable selBg = new GradientDrawable();
-        selBg.setColor(0x330A84FF);
-        selBg.setCornerRadius(20 * d);
-        navApps.setText(t("应用", "Apps", "Приложения"));
-        navSettings.setText(t("设置", "Settings", "Настройки"));
-        navApps.setTextColor(isApps ? COLOR_BLUE : COLOR_WHITE);
-        navSettings.setTextColor(isApps ? COLOR_WHITE : COLOR_BLUE);
-        navApps.setBackground(isApps ? selBg : null);
-        navSettings.setBackground(isApps ? null : selBg);
-        navApps.setOnClickListener(v -> switchTab(0));
-        navSettings.setOnClickListener(v -> switchTab(1));
+        // setSelected 会回调监听器，这里比对一次避免递归
+        if (navBar != null && navBar.getSelectedIndex() != idx) {
+            navBar.setSelected(idx);
+        }
     }
 
     // ===== 应用页 =====

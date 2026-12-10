@@ -17,7 +17,7 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
 import io.github.gjr787878.devicereset.Config;
-import io.github.gjr787878.devicereset.GlassButtonDrawable;
+import com.gjr.glassbutton.GlassCapsuleButton;
 import io.github.gjr787878.devicereset.R;
 import io.github.gjr787878.devicereset.xposed.Identity;
 import io.github.gjr787878.devicereset.xposed.SentinelDetector;
@@ -29,20 +29,6 @@ public class ConfigActivity extends AppCompatActivity {
     private static final String LANG_RU = "ru";
 
     private String currentLang;
-    private LinearLayout btnAndroidId;
-    private LinearLayout btnAdId;
-    private LinearLayout btnImei;
-    private LinearLayout btnBuild;
-    private LinearLayout btnMac;
-    private LinearLayout btnGsf;
-    private LinearLayout btnCarrier;
-    private GlassButtonDrawable glassAndroidId;
-    private GlassButtonDrawable glassAdId;
-    private GlassButtonDrawable glassImei;
-    private GlassButtonDrawable glassBuild;
-    private GlassButtonDrawable glassMac;
-    private GlassButtonDrawable glassGsf;
-    private GlassButtonDrawable glassCarrier;
     private TextView tvAndroidId;
     private TextView tvAdId;
     private TextView tvImei;
@@ -138,30 +124,22 @@ public class ConfigActivity extends AppCompatActivity {
     }
 
     private void initViews() {
-        btnAndroidId = findViewById(R.id.btn_android_id);
-        btnAdId = findViewById(R.id.btn_ad_id);
-        btnImei = findViewById(R.id.btn_imei);
-        btnBuild = findViewById(R.id.btn_build);
-        btnMac = findViewById(R.id.btn_mac);
-        btnGsf = findViewById(R.id.btn_gsf);
-        btnCarrier = findViewById(R.id.btn_carrier);
+        // §3.6：每个选项就是一枚整行毛玻璃胶囊，点击整行切换，状态由组件自己画
+        tvAndroidId = findViewById(R.id.tv_android_id);
+        tvAdId = findViewById(R.id.tv_ad_id);
+        tvImei = findViewById(R.id.tv_imei);
+        tvBuild = findViewById(R.id.tv_build);
+        tvMac = findViewById(R.id.tv_mac);
+        tvGsf = findViewById(R.id.tv_gsf);
+        tvCarrier = findViewById(R.id.tv_carrier);
 
-        float radiusPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 24, getResources().getDisplayMetrics());
-        float borderPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1, getResources().getDisplayMetrics());
-        glassAndroidId = new GlassButtonDrawable(radiusPx, borderPx, false);
-        glassAdId = new GlassButtonDrawable(radiusPx, borderPx, false);
-        glassImei = new GlassButtonDrawable(radiusPx, borderPx, false);
-        glassBuild = new GlassButtonDrawable(radiusPx, borderPx, false);
-        glassMac = new GlassButtonDrawable(radiusPx, borderPx, false);
-        glassGsf = new GlassButtonDrawable(radiusPx, borderPx, false);
-        glassCarrier = new GlassButtonDrawable(radiusPx, borderPx, false);
-        btnAndroidId.setBackground(glassAndroidId);
-        btnAdId.setBackground(glassAdId);
-        btnImei.setBackground(glassImei);
-        btnBuild.setBackground(glassBuild);
-        btnMac.setBackground(glassMac);
-        btnGsf.setBackground(glassGsf);
-        btnCarrier.setBackground(glassCarrier);
+        GlassCapsuleButton btnAndroidId = (GlassCapsuleButton) tvAndroidId;
+        GlassCapsuleButton btnAdId = (GlassCapsuleButton) tvAdId;
+        GlassCapsuleButton btnImei = (GlassCapsuleButton) tvImei;
+        GlassCapsuleButton btnBuild = (GlassCapsuleButton) tvBuild;
+        GlassCapsuleButton btnMac = (GlassCapsuleButton) tvMac;
+        GlassCapsuleButton btnGsf = (GlassCapsuleButton) tvGsf;
+        GlassCapsuleButton btnCarrier = (GlassCapsuleButton) tvCarrier;
 
         btnAndroidId.setOnClickListener(v -> toggleHook(0));
         btnAdId.setOnClickListener(v -> toggleHook(1));
@@ -171,25 +149,13 @@ public class ConfigActivity extends AppCompatActivity {
         btnGsf.setOnClickListener(v -> toggleHook(5));
         btnCarrier.setOnClickListener(v -> toggleHook(6));
 
-        // 显示当前伪装值按钮
-        LinearLayout btnShowIdentity = findViewById(R.id.btn_show_identity);
-        GlassButtonDrawable glassShowIdentity = new GlassButtonDrawable(radiusPx, borderPx, false);
-        btnShowIdentity.setBackground(glassShowIdentity);
+        // 显示当前伪装值（整行胶囊）
+        GlassCapsuleButton btnShowIdentity = findViewById(R.id.tv_show_identity);
         btnShowIdentity.setOnClickListener(v ->
                 startActivity(new Intent(this, AppPickerActivity.class)));
-    }
 
-    private GlassButtonDrawable getGlassDrawable(int index) {
-        switch (index) {
-            case 0: return glassAndroidId;
-            case 1: return glassAdId;
-            case 2: return glassImei;
-            case 3: return glassBuild;
-            case 4: return glassMac;
-            case 5: return glassGsf;
-            case 6: return glassCarrier;
-        }
-        return null;
+        // §3.7 二级界面自绘返回胶囊，不依赖系统返回键
+        findViewById(R.id.btn_back).setOnClickListener(v -> finish());
     }
 
     /** 切换某个伪装选项的状态，index: 0=AndroidId 1=AdId 2=Imei 3=Build 4=Mac 5=Gsf 6=Carrier */
@@ -199,8 +165,9 @@ public class ConfigActivity extends AppCompatActivity {
         writeHookState(index, next);
         TextView tv = getHookTextView(index);
         updateButtonTextColor(tv, next);
-        GlassButtonDrawable glass = getGlassDrawable(index);
-        if (glass != null) glass.setGlassSelected(next);
+        if (tv instanceof GlassCapsuleButton) {
+            ((GlassCapsuleButton) tv).setGlassSelected(next);
+        }
     }
 
     private boolean readHookState(int index) {
@@ -255,9 +222,11 @@ public class ConfigActivity extends AppCompatActivity {
     private void loadConfig() {
         for (int i = 0; i < 7; i++) {
             boolean state = readHookState(i);
-            updateButtonTextColor(getHookTextView(i), state);
-            GlassButtonDrawable glass = getGlassDrawable(i);
-            if (glass != null) glass.setGlassSelected(state);
+            TextView tv = getHookTextView(i);
+            updateButtonTextColor(tv, state);
+            if (tv instanceof GlassCapsuleButton) {
+                ((GlassCapsuleButton) tv).setGlassSelected(state);
+            }
         }
     }
 
